@@ -56,6 +56,24 @@ def admin_settings(port="4444"):
             f'<UserPortalHTTPSPort>443</UserPortalHTTPSPort></WebAdminSettings></AdminSettings>')
 
 
+RED_KEY_1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAredkeyONEsecretmaterial\n-----END RSA PRIVATE KEY-----"
+RED_KEY_2 = "MIIEpAIBAAKCAQEAredkeyTWOsecretmaterial" + "Q" * 200   # bare base64, no PEM header
+RED_UNLOCK = "UNLOCK-7731-SECRET"
+
+
+def red(name, key, unlock=RED_UNLOCK, desc="", pin="4321", mobile_pw="mobilepw-SECRET"):
+    return (f'<REDDevice transactionid=""><Status>Enable</Status><BranchName>{name}</BranchName>'
+            f'<Device>RED 20</Device><REDDeviceID>A3500ABCD123456</REDDeviceID><TunnelID>1</TunnelID>'
+            f'<UnlockCode>{unlock}</UnlockCode><UTMHostName>fw.example.com</UTMHostName>'
+            f'<Description>{desc}</Description><DeploymentMode>AutoDeployment</DeploymentMode>'
+            f'<UplinkSettings><Uplink><Connection>DHCP</Connection></Uplink>'
+            f'<FailOverSettings><Username>apn-user</Username><Password>{mobile_pw}</Password><Pin>{pin}</Pin>'
+            f'</FailOverSettings></UplinkSettings>'
+            f'<Certificate><Cert>-----BEGIN CERTIFICATE-----\nMIIcertREDcert\n-----END CERTIFICATE-----</Cert>'
+            f'<Key>{key}</Key><CA>-----BEGIN CERTIFICATE-----\nMIIcaREDca\n-----END CERTIFICATE-----</CA></Certificate>'
+            f'<Authorized>Enable</Authorized></REDDevice>')
+
+
 def config(parts, root="Configuration"):
     return (f'<?xml version="1.0" encoding="UTF-8"?>\n<{root} APIVersion="2100.1" IPS_CAT_VER="1">\n'
             + "\n".join(parts) + f"\n</{root}>").encode()
@@ -73,6 +91,7 @@ def baseline():
         nat("Default SNAT", "Any", "Original", "Any"),
         user("jsmith", "Open Group"),
         admin_settings(),
+        red("Branch-Office", RED_KEY_1),
     ]
 
 
@@ -91,6 +110,8 @@ def changed():
         user("jsmith", "Open Group", pw="ENC2-reencrypted"),        # only password re-encryption: ignored
         user("vendor1", "Open Group", pptp="Enable"),               # new user
         admin_settings("4444"),
+        red("Branch-Office", RED_KEY_2, unlock="UNLOCK-9999-SECRET", desc="re-keyed", pin="9876"),  # key rotated
+        red("Warehouse", RED_KEY_1),                                # new RED device
     ]
     # "VPN to LAN" removed
     return p

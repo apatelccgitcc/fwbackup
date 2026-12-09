@@ -9,13 +9,46 @@ import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
-# Fields that never mean a real change, or that are re-encrypted on every export.
+# Fields that never mean a real change.
 BUILTIN_IGNORE = [
     r"@transactionid$",
     r"(^|/)(Position|After|Before)(/|$)",          # rule position is tracked via order instead
-    r"(?i)(^|/)[^/]*(password|passphrase|presharedkey|sharedsecret|secretkey|privatekey|psk)[^/]*$",
     r"(?i)(^|/)(EncryptedPassword|Hash|Checksum|LastModified|ModifiedTime|CreatedTime|UpdatedAt)$",
 ]
+
+# Secrets: private keys, passwords, pre-shared keys, unlock codes and the like. These are dropped
+# before anything is compared, so they never reach a change report, an email or the web UI.
+# They can't be turned back on from Settings. (Raw backup downloads still hold them, as they must.)
+# Matched against the field's own name, i.e. the last path segment without any [label] or @.
+SECRET_FIELD_NAMES = re.compile(
+    r"(?i)^("
+    r"key|privkey|pin|puk|unlockcode|community"                    # exact names: RED Certificate/Key, SIM PIN ...
+    r"|.*(password|passwd|passphrase|presharedkey|sharedsecret|secret|privatekey|private_key"
+    r"|psk|apikey|api_key|authkey|accesskey|secretkey|enckey|encryptionkey|authenticationkey"
+    r"|communitystring|token|otpseed|totpseed|seed|keydata|keyfile|pkcs12|p12|pfx).*"
+    r")$"
+)
+# Values that are key material whatever the field is called.
+SECRET_VALUE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*(PRIVATE KEY|CERTIFICATE|PGP)"          # PEM blocks
+    r"|^[A-Za-z0-9+/=\r\n]{120,}$"                                # long base64 blobs (DER keys/certs)
+    r"|^(0x)?[0-9A-Fa-f]{64,}$"                                    # long hex keys
+)
+
+
+def _field_name(path):
+    last = path.split("/")[-1]
+    last = re.sub(r"\[.*\]$", "", last)
+    return last.split("@")[-1] if "@" in last else last
+
+
+def is_secret(path, value=""):
+    """True for a field that holds a secret, judged by its name or by what its value looks like."""
+    if SECRET_FIELD_NAMES.match(_field_name(path)):
+        return True
+    v = (value or "").strip()
+    return bool(v) and bool(SECRET_VALUE.search(v))
+
 
 # Entity types left out of every comparison (Fusion exports include them even though the
 # firewall API fallback no longer requests them).
@@ -29,6 +62,7 @@ KEY_FIELDS = {
     "DNSHostEntry": ["HostName"],
     "DoSBypassRule": ["SourceIP", "DestinationIP", "Protocol", "SourcePort", "DestinationPort"],
     "SpoofPrevention": [],
+    "REDDevice": ["BranchName"],
 }
 
 
@@ -119,7 +153,8 @@ def parse_config(xml_bytes, ignores=None, skip_types=None):
         if tag in ("Login", "Status") or tag in skip_types or (len(el) == 1 and el[0].tag == "Status"):
             continue
         flat = flatten_entity(el)
-        flat = {k: v for k, v in flat.items() if not any(p.search(k) for p in ignores)}
+        flat = {k: v for k, v in flat.items()
+                if not is_secret(k, v) and not any(p.search(k) for p in ignores)}
         key = entity_key(tag, el, flat, singles[tag])
         singles[tag] += 1
         base, n = key, 2

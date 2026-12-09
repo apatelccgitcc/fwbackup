@@ -113,7 +113,7 @@ Without Docker: `pip install -r requirements.txt`, then `uvicorn app.web:app --h
 ## What's compared and what isn't
 
 - Every configuration field is compared. Lists such as zones, networks and services are compared regardless of order, and rule **order** is checked separately, so a moved rule shows as "position 7 → 2".
-- **Passwords, pre-shared keys and other secrets are excluded**, because the firewall re-encrypts them on every export and they would otherwise look changed every night.
+- **Passwords, pre-shared keys, private keys (such as a RED device's certificate key), unlock codes, PINs, API keys and other secrets are never compared or shown**, in the email, the saved reports or the web UI. Fields are recognised by name, and any value that looks like key material (PEM blocks, long base64 or hex strings) is dropped whatever the field is called. This can't be turned off in Settings. Reports saved by older versions are cleaned the next time the app starts. Downloaded backups still contain everything, so treat them as sensitive.
 - The report shows *what* changed between two nightly backups. It doesn't show *who* made a change, or a change that was made and undone within the same day. For the administrator's name, check the firewall's admin log or the configuration audit log on firmware versions that have it.
 - Flagged for review: rules that allow traffic from WAN, logging turned off, a rule changed to Accept, or a rule disabled or widened to Any. Also IPS or web filter removed from a rule, NAT and port-forward changes, WAN device-access changes, admin or user changes, and new VPN access.
 
