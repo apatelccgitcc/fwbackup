@@ -718,6 +718,12 @@ def _start():
     # a run interrupted by a restart
     with db.tx() as c:
         c.execute("UPDATE runs SET status='interrupted', finished_at=? WHERE status='running'", (db.now_iso(),))
+    # remove secrets that older versions saved in run results and reports
+    try:
+        from . import redact
+        redact.scrub_stored_runs()
+    except Exception:
+        log.exception("Secret scrub of saved reports failed")
     if not scheduler.running:
         scheduler.start()
     schedule()

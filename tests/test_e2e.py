@@ -206,8 +206,54 @@ def main():
     assert not diff_configs(parse_config(old, skip_types=skip), parse_config(new, skip_types=skip))
     assert storage.load_parsed.__defaults__ == (None, None)
     print("HA auxiliary + Time checks passed")
+    check_secrets_redacted(html)
     print("Data dir:", TMP)
     return TMP
+
+
+SECRET_BITS = ("redkeyONE", "redkeyTWO", "PRIVATE KEY", "UNLOCK-", "mobilepw-SECRET", "4321", "9876", "MIIcert")
+
+
+def check_secrets_redacted(html):
+    """RED private keys, unlock codes and other secrets never reach a report, email or saved run."""
+    from app import db, redact
+    from app.diff import diff_configs
+    from app.normalize import is_secret, parse_config
+    from tests import sample_configs as S
+    for bit in SECRET_BITS:
+        assert bit not in html, f"secret {bit!r} leaked into the report"
+    for r in db.q("SELECT changes_json FROM run_results"):
+        for bit in SECRET_BITS:
+            assert bit not in (r["changes_json"] or ""), f"secret {bit!r} saved in run results"
+    ch = diff_configs(parse_config(S.config(S.baseline())), parse_config(S.config(S.changed())))
+    red = [c for c in ch if c["type"] == "REDDevice"]
+    assert {(c["key"], c["kind"]) for c in red} == {("Branch-Office", "modified"), ("Warehouse", "added")}, red
+    assert any(f["field"] == "Description" for c in red for f in c["fields"]), red   # real change still shown
+    assert "Branch-Office" in html and "Warehouse" in html
+    for name in ("Certificate/Key", "UnlockCode", "UplinkSettings/FailOverSettings/Pin",
+                 "UplinkSettings/FailOverSettings/Password", "SNMPv3User/AuthenticationPassword",
+                 "PresharedKey", "Settings/APIKey", "x/ClientSecret", "x/Token"):
+        assert is_secret(name), name
+    for name, val in (("Description", "a long description " * 20), ("Status", "Enable"),
+                      ("SourceNetworks", "A, B, C"), ("Name", "Branch-Office"), ("Device", "RED 20")):
+        assert not is_secret(name, val), name
+    # reports saved by older versions get cleaned at startup
+    leaked = [{"type": "REDDevice", "label": "RED device", "key": "Branch-Office", "kind": "modified",
+               "fields": [{"field": "Certificate/Key", "old": S.RED_KEY_1, "new": S.RED_KEY_2}],
+               "summary": [], "review": []},
+              {"type": "REDDevice", "label": "RED device", "key": "Warehouse", "kind": "added", "fields": [],
+               "summary": [["Key", S.RED_KEY_1], ["Device", "RED 20"]], "review": []}]
+    rr = db.q1("SELECT rowid AS rid, * FROM run_results WHERE changes_json != '[]' ORDER BY rowid DESC LIMIT 1")
+    with db.tx() as c:
+        c.execute("UPDATE run_results SET changes_json=? WHERE rowid=?", (db.dumps(leaked), rr["rid"]))
+    assert redact.scrub_stored_runs() == [rr["run_id"]]
+    saved = db.q1("SELECT changes_json FROM run_results WHERE rowid=?", (rr["rid"],))["changes_json"]
+    assert "redkey" not in saved and "Warehouse" in saved and "Branch-Office" not in saved, saved
+    run = db.q1("SELECT report_path FROM runs WHERE id=?", (rr["run_id"],))
+    from app import config
+    assert "redkey" not in (config.DATA_DIR / run["report_path"]).read_text()
+    assert redact.scrub_stored_runs() == []          # idempotent
+    print("Secret redaction checks passed")
 
 
 if __name__ == "__main__":
