@@ -41,6 +41,12 @@
   <label>Configuration types to back up through the API <span class="hint">– blank uses the built-in list; types a firewall doesn't support are skipped</span></label>
   <textarea name="entity_types" placeholder="{{ default_types }}">{{ s.entity_types }}</textarea>
 </div>
+
+<div class="panel" style="margin-top:16px">
+  <strong>ConnectWise tickets</strong>
+  <label>Client name links <span class="hint">– only for clients whose Sophos and ConnectWise names differ. One per line: <code>Sophos client name = ConnectWise company name, ID or number</code></span></label>
+  <textarea name="cw_company_map" placeholder="Acme Main Office = AcmeHealth">{{ s.cw_company_map }}</textarea>
+</div>
 <div style="margin-top:16px"><button class="btn primary">Save settings</button></div>
 </form>
 
@@ -49,8 +55,10 @@
   <table class="grid" style="border:0">
     <tr><td style="width:220px">Sophos Fusion partner API</td><td>{% if central_ok %}<span class="pill ok">configured</span>{% else %}<span class="pill failed">not set</span> <span class="small muted">SOPHOS_CLIENT_ID / SOPHOS_CLIENT_SECRET</span>{% endif %}</td></tr>
     <tr><td>Email</td><td>{% if email_ok %}<span class="pill ok">{{ cfg.EMAIL_METHOD|upper }}</span> <span class="small muted">from {{ cfg.MAIL_FROM }}</span>{% else %}<span class="pill failed">not set</span>{% endif %}</td></tr>
+    <tr><td>ConnectWise</td><td>{% if cw_ok %}<span class="pill ok">configured</span>{% else %}<span class="pill">off</span> <span class="small muted">optional: CW_COMPANY_ID, CW_PUBLIC_KEY, CW_PRIVATE_KEY, CW_CLIENT_ID</span>{% endif %}</td></tr>
     <tr><td>Firewall TLS verification</td><td>{{ 'on' if cfg.FW_VERIFY_TLS else 'off (firewalls use self-signed certificates)' }}</td></tr>
   </table>
   <form method="post" action="/settings/test-email" style="margin-top:12px"><button class="btn" {{ 'disabled' if not email_ok }}>Send a test email</button></form>
+  <form method="post" action="/settings/test-connectwise" style="margin-top:8px"><button class="btn" {{ 'disabled' if not cw_ok }}>Test ConnectWise</button></form>
 </div>
 {% endblock %}
