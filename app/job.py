@@ -1,4 +1,5 @@
 """The nightly run: sync firewalls from Fusion, back each one up, compare, report, email."""
+import json
 import logging
 import threading
 import traceback
@@ -6,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, crypto, db, importer, report, sfos, storage
+from . import config, connectwise, crypto, db, importer, report, sfos, storage
 from .diff import diff_configs
 from .normalize import EXCLUDED_TYPES, compile_ignores, count_entities, ignored_types
 from .sophos_central import CentralClient, entities_from_tar, flatten_firewall, supports_central_export
@@ -179,8 +180,24 @@ def run_imports():
     return results, errors
 
 
+def find_tickets(run_id, results, cw_client=None):
+    """Save the likely ConnectWise tickets for each changed firewall. Returns notes for the report."""
+    finder = connectwise.TicketFinder(db.get_setting("cw_company_map"), cw_client)
+    for row in results:
+        if not row["change_count"]:
+            continue
+        fw = db.q1("SELECT * FROM firewalls WHERE id=?", (row["firewall_id"],)) or {}
+        found = finder.lookup(fw, json.loads(row["changes_json"]),
+                              storage.get_backup(row["prev_backup_id"])["taken_at"],
+                              storage.get_backup(row["backup_id"])["taken_at"])
+        with db.tx() as c:
+            c.execute("UPDATE run_results SET tickets_json=? WHERE run_id=? AND firewall_id=?",
+                      (db.dumps(found), run_id, row["firewall_id"]))
+    return finder.notes()
+
+
 # -- the run ---------------------------------------------------------------------
-def run(trigger="schedule", http=None, central_client=None, send_email=True):
+def run(trigger="schedule", http=None, central_client=None, send_email=True, cw_client=None):
     if not _run_lock.acquire(blocking=False):
         return None
     run_id = None
@@ -260,7 +277,15 @@ def run(trigger="schedule", http=None, central_client=None, send_email=True):
                 c.execute("UPDATE firewalls SET last_status=?, last_error=?, last_backup_at=COALESCE(?, last_backup_at) "
                           "WHERE id=?", (row["status"], row["error"],
                                          db.now_iso() if bid else None, fid))
-        # 6. retention
+        # 6. ConnectWise tickets for the firewalls that changed
+        if cw_client or config.connectwise_configured():
+            progress["message"] = "Looking up ConnectWise tickets"
+            try:
+                notes += find_tickets(run_id, results, cw_client)
+            except Exception as e:
+                log.exception("ConnectWise lookup failed")
+                notes.append(f"ConnectWise lookup failed: {e.__class__.__name__}")
+        # 7. retention
         try:
             from . import auth
             auth.prune_audit(365)
@@ -272,7 +297,7 @@ def run(trigger="schedule", http=None, central_client=None, send_email=True):
                 notes.append(f"Removed {pruned} backups past the retention period")
         except Exception as e:
             notes.append(f"Retention cleanup failed: {e}")
-        # 7. report + email
+        # 8. report + email
         progress["message"] = "Building report"
         rep = report.build(run_id, notes)
         path = config.REPORT_DIR / f"run-{run_id}.html"

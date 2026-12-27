@@ -20,6 +20,7 @@ You can also browse firewalls, download any backup, and compare any two backups 
 - Backups through the Sophos Fusion configuration export (SFOS 22.0 MR2+), with the firewall XML API or a folder of `.tar` exports as fallbacks
 - Field-by-field change reports grouped by client, emailed through SMTP or Microsoft 365 (Graph)
 - Rule moves detected; password and pre-shared-key fields re-encrypted on every export are ignored
+- Optional ConnectWise PSA lookup: each changed firewall shows the likely ticket, the tech and a short summary
 - HA pairs handled: the auxiliary unit is skipped, since the primary's backup covers the cluster
 - Ignore noisy fields or whole configuration types (such as auto-created IPv6 router advertisements) in Settings
 - Backup retention, per-firewall history and side-by-side comparison of any two backups
@@ -94,9 +95,23 @@ Without Docker: `pip install -r requirements.txt`, then `uvicorn app.web:app --h
 | `SOPHOS_CLIENT_ID` / `SOPHOS_CLIENT_SECRET` | Fusion partner API credential. It must be allowed to run firewall configuration exports for your customer tenants. |
 | `FW_DEFAULT_USERNAME` / `FW_DEFAULT_PASSWORD` | Optional. Default login for the firewall API fallback. You can also set it in Settings. |
 | `EXPORT_POLL_SECONDS` / `EXPORT_TIMEOUT` | How often to check on a Fusion export (default 10 s) and how long to wait for one (default 900 s) |
+| `CW_SITE`, `CW_COMPANY_ID`, `CW_PUBLIC_KEY`, `CW_PRIVATE_KEY`, `CW_CLIENT_ID` | Optional ConnectWise PSA API login, see below |
 | `EMAIL_METHOD` | `smtp` or `graph` |
 | `SMTP_*`, `MAIL_FROM` | Any SMTP relay (Microsoft 365 SMTP AUTH, SendGrid, your own relay) |
 | `GRAPH_*`, `MAIL_FROM` | Microsoft 365 through Graph: an Entra app registration with the **Mail.Send** *application* permission (admin-consented). `MAIL_FROM` is the mailbox it sends as. Restrict the app to that mailbox with an Exchange application access policy. |
+
+## ConnectWise tickets (optional)
+
+With a ConnectWise PSA API login set, the report shows the related ticket for each changed firewall: number and link, title, who worked on it, and a short summary from the time notes.
+
+1. In ConnectWise, create an API member (**System › Members › API Members**) whose security role can only *inquire* on companies, service tickets, project tickets and time entries, for all records. Create an API key for it.
+2. Get a client ID from [developer.connectwise.com](https://developer.connectwise.com/ClientID).
+3. Fill in the `CW_*` lines in `.env`, then run `docker compose up -d --force-recreate`.
+4. In **Settings**, click **Test ConnectWise**. It lists any clients whose Sophos and ConnectWise names don't match; link those in the box on the same page.
+
+How a ticket is matched: the app reads the client's time entries and updated tickets between the two backups, and scores them on whether they mention what changed (rule names, addresses, domains), the firewall or site, and firewall work of the same kind. ConnectWise has no record of the change itself, so matches are marked **Likely** or **Possible** along with the reason, and the tech shown is whoever logged time on the ticket. Time entered after the nightly run isn't seen.
+
+Note sentences that mention credentials are left out, and anything that looks like a key is removed. Free text can't be filtered perfectly, so send the report only to people who may read your tickets.
 
 ## Using it
 
@@ -114,7 +129,7 @@ Without Docker: `pip install -r requirements.txt`, then `uvicorn app.web:app --h
 
 - Every configuration field is compared. Lists such as zones, networks and services are compared regardless of order, and rule **order** is checked separately, so a moved rule shows as "position 7 → 2".
 - **Passwords, pre-shared keys, private keys (such as a RED device's certificate key), unlock codes, PINs, API keys and other secrets are never compared or shown**, in the email, the saved reports or the web UI. Fields are recognised by name, and any value that looks like key material (PEM blocks, long base64 or hex strings) is dropped whatever the field is called. This can't be turned off in Settings. Reports saved by older versions are cleaned the next time the app starts. Downloaded backups still contain everything, so treat them as sensitive.
-- The report shows *what* changed between two nightly backups. It doesn't show *who* made a change, or a change that was made and undone within the same day. For the administrator's name, check the firewall's admin log or the configuration audit log on firmware versions that have it.
+- The report shows *what* changed between two nightly backups. It doesn't show *who* made a change (a ConnectWise match is a suggestion, not proof), or a change that was made and undone within the same day. For the administrator's name, check the firewall's admin log or the configuration audit log on firmware versions that have it.
 - Flagged for review: rules that allow traffic from WAN, logging turned off, a rule changed to Accept, or a rule disabled or widened to Any. Also IPS or web filter removed from a rule, NAT and port-forward changes, WAN device-access changes, admin or user changes, and new VPN access.
 
 ## Users and sign-in
@@ -144,6 +159,7 @@ Passwords are stored hashed (scrypt). Authenticator secrets are stored encrypted
 app/web.py            web UI, sign-in, scheduler
 app/job.py            the nightly run
 app/sophos_central.py Fusion / Central partner API (tenants, firewalls, configuration export)
+app/connectwise.py    ConnectWise ticket lookup and matching
 app/sfos.py           firewall XML API fallback
 app/importer.py       .tar import folder
 app/normalize.py      configuration XML → comparable fields
@@ -153,7 +169,7 @@ data/                 database, backups (gzip XML), saved reports, created on fi
 tests/test_e2e.py     end-to-end test against a mock Fusion API (including exports) and mock firewalls
 ```
 
-Run the tests with `python -m tests.test_e2e`. They write `sample_report.html`, an example of the email.
+Run the tests with `python -m tests.test_e2e`, `python -m tests.test_connectwise` and `python -m tests.test_auth`. The first one writes `sample_report.html`, an example of the email.
 
 ## License
 

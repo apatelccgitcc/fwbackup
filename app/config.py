@@ -49,6 +49,17 @@ GRAPH_TENANT_ID = _env("GRAPH_TENANT_ID")
 GRAPH_CLIENT_ID = _env("GRAPH_CLIENT_ID")
 GRAPH_CLIENT_SECRET = _env("GRAPH_CLIENT_SECRET")
 
+# ConnectWise PSA (optional): names the ticket and tech behind each change
+CW_SITE = _env("CW_SITE", "api-na.myconnectwise.net").removeprefix("https://").strip("/")
+CW_COMPANY_ID = _env("CW_COMPANY_ID")
+CW_PUBLIC_KEY = _env("CW_PUBLIC_KEY")
+CW_PRIVATE_KEY = _env("CW_PRIVATE_KEY")
+CW_CLIENT_ID = _env("CW_CLIENT_ID")
+
+
+def connectwise_configured():
+    return bool(CW_SITE and CW_COMPANY_ID and CW_PUBLIC_KEY and CW_PRIVATE_KEY and CW_CLIENT_ID)
+
 
 def central_configured():
     return bool(SOPHOS_CLIENT_ID and SOPHOS_CLIENT_SECRET)

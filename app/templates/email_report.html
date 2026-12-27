@@ -56,6 +56,23 @@
       {%- if fw.review_count %} · <span style="color:#c2410c;font-weight:600;">{{ fw.review_count }} to review</span>{% endif %}
       &nbsp;<a href="{{ base_url }}/diff?a={{ fw.prev_backup_id }}&b={{ fw.backup_id }}" style="color:#1a56c4;">Full diff</a></td>
   </tr></table>
+  {%- if fw.cw %}
+  <div style="margin-top:6px;border:1px solid #e5e7eb;border-left:3px solid {{ '#1a56c4' if fw.cw.tickets else '#9ca3af' }};border-radius:4px;padding:8px 10px;font-size:13px;line-height:1.5;">
+    {%- for t in fw.cw.tickets %}
+    <div{% if not loop.first %} style="margin-top:8px;"{% endif %}>
+      <span style="color:#6b7280;">{{ 'Likely' if t.match == 'likely' else 'Possible' }} ticket</span>
+      {% if t.url %}<a href="{{ t.url }}" style="color:#1a56c4;font-weight:600;">#{{ t.id }}</a>{% else %}<strong>#{{ t.id }}</strong>{% endif %}
+      <strong>{{ t.title }}</strong>{% if t.status %} <span style="color:#6b7280;">({{ t.status }})</span>{% endif %}
+      <div><span style="color:#6b7280;">Tech:</span> {{ t.techs|join(', ') or 'not recorded' }}</div>
+      {%- if t.summary %}<div style="color:#374151;">{{ t.summary }}</div>{% endif %}
+      <div style="color:#9ca3af;font-size:12px;">Why it matched: {{ t.why }}</div>
+    </div>
+    {%- else %}
+    <span style="color:#6b7280;">{{ {'none': 'No matching ConnectWise ticket found for this change.',
+        'no_company': 'ConnectWise not checked: no company matches this client name. Link it in Settings.'}.get(fw.cw.status, "ConnectWise couldn't be checked for this change.") }}</span>
+    {%- endfor %}
+  </div>
+  {%- endif %}
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;border:1px solid #e5e7eb;border-radius:6px;border-collapse:separate;font-size:13px;">
   {% for c in fw.changes %}{% set k = K[c.kind] %}
     <tr style="{% if c.review %}background:#fff7ed;{% endif %}">

@@ -72,6 +72,7 @@ def build(run_id, notes=None):
     # firewalls that are enabled but produced nothing at all this run
     for r in rows:
         r["changes"] = json.loads(r["changes_json"] or "[]")
+        r["cw"] = json.loads(r["tickets_json"] or "null")
     changed = [r for r in rows if r["change_count"]]
     clients = OrderedDict()
     for r in changed:

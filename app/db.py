@@ -71,6 +71,7 @@ DEFAULT_SETTINGS = {
     "ignore_patterns": "",
     "ignore_types": "RouterAdvertisement",   # whole configuration types left out of comparisons
     "entity_types": "",          # blank = built-in list
+    "cw_company_map": "",        # Sophos client = ConnectWise company, where the names differ
     "default_username": "",
     "default_password_enc": "",
 }
@@ -100,6 +101,8 @@ def conn():
             _conn.execute("ALTER TABLE firewalls ADD COLUMN api_host TEXT")
         if "ha_role" not in cols:    # upgrade databases created before HA auxiliaries were skipped
             _conn.execute("ALTER TABLE firewalls ADD COLUMN ha_role TEXT")
+        if "tickets_json" not in {r[1] for r in _conn.execute("PRAGMA table_info(run_results)")}:
+            _conn.execute("ALTER TABLE run_results ADD COLUMN tickets_json TEXT")
         for k, v in DEFAULT_SETTINGS.items():
             _conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
         _conn.commit()

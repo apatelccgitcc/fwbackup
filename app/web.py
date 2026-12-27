@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import time
+from datetime import datetime, timezone as _tz   # "timezone" is a form field below
 from pathlib import Path
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -12,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, config, crypto, db, job, report, storage
+from . import auth, config, connectwise, crypto, db, job, report, storage
 from .diff import diff_configs
 from .normalize import compile_ignores, ignored_types
 from .sfos import DEFAULT_ENTITY_TYPES
@@ -643,7 +644,8 @@ def settings_page(request: Request):
     s = db.get_settings()
     flash = request.session.pop("flash", None)
     return render(request, "settings.html", s=s, flash=flash, default_types=" ".join(DEFAULT_ENTITY_TYPES),
-                  cfg=config, env_default_login=bool(config.FW_DEFAULT_USERNAME))
+                  cfg=config, env_default_login=bool(config.FW_DEFAULT_USERNAME),
+                  cw_ok=config.connectwise_configured())
 
 
 @app.post("/settings")
@@ -651,12 +653,13 @@ def settings_save(request: Request, schedule_time: str = Form("02:00"), timezone
                   recipients: str = Form(""), send_when_no_changes: str = Form(""),
                   retention_days: str = Form("180"), import_folder: str = Form(""),
                   ignore_patterns: str = Form(""), ignore_types: str = Form(""), entity_types: str = Form(""),
+                  cw_company_map: str = Form(""),
                   default_username: str = Form(""), default_password: str = Form("")):
     vals = {"schedule_time": schedule_time.strip() or "02:00", "timezone": timezone.strip() or "UTC",
             "recipients": recipients.strip(), "send_when_no_changes": "1" if send_when_no_changes else "0",
             "retention_days": retention_days.strip() or "0", "import_folder": import_folder.strip(),
             "ignore_patterns": ignore_patterns.strip(), "ignore_types": " ".join(ignore_types.split()),
-            "entity_types": entity_types.strip(),
+            "entity_types": entity_types.strip(), "cw_company_map": cw_company_map.strip(),
             "default_username": default_username.strip()}
     if default_password:
         vals["default_password_enc"] = crypto.encrypt(default_password)
@@ -692,6 +695,30 @@ def test_email(request: Request):
         request.session["flash"] = "Test email sent to " + ", ".join(report.recipients())
     except Exception as e:
         request.session["flash"] = f"Test email failed: {e}"
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/test-connectwise")
+def test_connectwise(request: Request):
+    """Check the API login and permissions, and list the clients that don't match a ConnectWise company."""
+    auth.audit("test_connectwise", actor(request), client_ip(request))
+    try:
+        cw = connectwise.ConnectWiseClient()
+        companies = cw.companies()
+        now = datetime.now(_tz.utc)
+        if companies:       # the nightly run also needs to read time entries and tickets
+            cw.time_entries(companies[0]["id"], now, now)
+            cw.tickets(companies[0]["id"], now, now)
+        links = connectwise.parse_company_map(db.get_setting("cw_company_map"))
+        names = [r["tenant_name"] for r in db.q("SELECT DISTINCT tenant_name FROM firewalls WHERE enabled=1 "
+                                                "AND tenant_name IS NOT NULL ORDER BY tenant_name")]
+        missing = [n for n in names if not connectwise.match_company(n, companies, links)]
+        msg = f"ConnectWise works. {len(names) - len(missing)} of {len(names)} clients matched a company."
+        if missing:
+            msg += " Link these under ConnectWise tickets: " + ", ".join(missing)
+    except Exception as e:
+        msg = f"ConnectWise test failed: {e}"
+    request.session["flash"] = msg
     return RedirectResponse("/settings", status_code=303)
 
 
